@@ -1,0 +1,10 @@
+# Thin runtime image around a binary compiled on the host (Arch, glibc 2.44, OpenSSL 4).
+# For CI prefer the upstream multi-stage Dockerfile in ../stoat, which compiles inside Debian.
+FROM archlinux:base
+RUN pacman -Sy --noconfirm --needed dav1d openssl gcc-libs zlib brotli zstd lcms2 ca-certificates \
+ && yes | pacman -Scc >/dev/null
+ARG BIN
+COPY bin/ /usr/local/bin/
+# redis_kiss (presence) reads its own env var; default redis://localhost would point at the container itself
+ENV REDIS_URI=redis://redis
+CMD ["/usr/local/bin/service"]

@@ -10,3 +10,4 @@ livekit.yml
 secrets.env
 stoat.json
 compose.override.yml
+logs/
