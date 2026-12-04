@@ -11,3 +11,4 @@ secrets.env
 stoat.json
 compose.override.yml
 logs/
+e7.env
