@@ -1,0 +1,34 @@
+const { chromium } = require("/home/zhaishis/Projects/CODE/e7/web/node_modules/.pnpm/playwright@1.64.1/node_modules/playwright");
+const API = "http://localhost:18080/api";
+(async () => {
+  const j = async (m, p, b, t) => { const r = await fetch(API + p, { method: m, headers: { ...(t ? { "x-session-token": t } : {}), ...(b ? { "Content-Type": "application/json" } : {}) }, body: b ? JSON.stringify(b) : undefined }); const x = await r.text(); let d; try { d = JSON.parse(x); } catch { d = x; } return { status: r.status, data: d }; };
+  const P = "E7Smoke!2026local";
+  const T = (await j("POST", "/auth/session/login", { email: "p1boss@163.com", password: P })).data.token;
+  let rooms = (await j("GET", "/rooms", undefined, T)).data;
+  if (!rooms.length) { await j("POST", "/rooms", { name: "帕鲁开黑", description: "一起挖矿", game: "Palworld", region: "cn", scope: { type: "public" }, max_members: 8 }, T); rooms = (await j("GET", "/rooms", undefined, T)).data; }
+  console.log("api rooms:", rooms.map((r) => r.name));
+  const browser = await chromium.launch();
+  const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+  page.on("pageerror", (e) => console.log("[pageerror]", String(e).slice(0, 200)));
+  page.on("console", (m) => { if (m.type() === "error") console.log("[console.error]", m.text().slice(0, 160)); });
+  await page.goto("http://localhost:18080/login");
+  await page.fill('input[type="email"]', "p1boss@163.com"); await page.fill('input[type="password"]', P);
+  await page.click('button[type="submit"]');
+  await page.waitForURL((u) => !u.pathname.startsWith("/login"), { timeout: 20000 });
+  await page.waitForTimeout(2500);
+  await page.goto("http://localhost:18080/rooms");
+  await page.waitForSelector("text=我的房间", { timeout: 20000 });
+  await page.waitForTimeout(2500);
+  console.log("list text:", JSON.stringify((await page.locator(".FriendsList").innerText()).slice(0, 300)));
+  await page.screenshot({ path: "/home/zhaishis/Projects/CODE/e7/docs/img/rooms-list.png" });
+  await page.click("text=公开房间");
+  await page.waitForTimeout(1500);
+  console.log("public text:", JSON.stringify((await page.locator(".FriendsList").innerText()).slice(0, 300)));
+  await page.screenshot({ path: "/home/zhaishis/Projects/CODE/e7/docs/img/rooms-public.png" });
+  await page.goto("http://localhost:18080/rooms/" + rooms[0].id);
+  await page.waitForSelector("text=成员", { timeout: 10000 });
+  await page.waitForTimeout(1000);
+  await page.screenshot({ path: "/home/zhaishis/Projects/CODE/e7/docs/img/rooms-detail.png" });
+  console.log("detail ok:", page.url());
+  await browser.close();
+})().catch((e) => { console.error("FAILED:", e.message); process.exit(1); });
