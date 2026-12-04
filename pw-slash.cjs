@@ -44,5 +44,28 @@ const SYS = "01K7E7E7E7E7E7E7E7E7E7E7E7";
   await page.screenshot({ path: "/home/zhaishis/Projects/CODE/e7/.pw-slash-2.png" });
   const last = await page.$$eval("text=可用命令", (els) => els.length);
   console.log("bot reply visible:", last > 0);
+
+  // second flow: /node with an argument
+  await page.keyboard.press("Escape");
+  await page.$eval(".cm-content", (e) => e.focus()); await page.keyboard.type("/node");
+  await page.waitForSelector(".cm-tooltip-autocomplete", { timeout: 10000 });
+  await page.keyboard.press("Enter");            // -> "/node "
+  await page.waitForTimeout(400);
+  const hint = await page.$$eval("div", (els) => els.map((e) => e.textContent).filter((t) => t && t.includes("<action")));
+  console.log("hint bar:", JSON.stringify(hint[0] ?? null));
+  await page.screenshot({ path: "/home/zhaishis/Projects/CODE/e7/docs/img/slash-args-hint.png" });
+  await page.keyboard.type("st");
+  await page.waitForSelector(".cm-tooltip-autocomplete", { timeout: 10000 });
+  await page.waitForTimeout(300);
+  const argOpts = await page.$$eval(".cm-tooltip-autocomplete li", (els) => els.map((e) => e.textContent.trim()));
+  console.log("argument completions:", JSON.stringify(argOpts));
+  await page.keyboard.press("Enter");            // -> "/node status "
+  console.log("editor text:", JSON.stringify(await page.$eval(".cm-content", (e) => e.textContent)));
+  const req2 = page.waitForRequest((r) => r.url().includes("/interactions"), { timeout: 10000 }).catch(() => null);
+  await page.keyboard.press("Enter");            // send
+  const rq = await req2; console.log("request body:", rq && rq.postData());
+  await page.waitForTimeout(1200);
+  console.log("node reply visible:", (await page.$$eval("text=IF2", (els) => els.length)) > 0);
+  await page.screenshot({ path: "/home/zhaishis/Projects/CODE/e7/docs/img/slash-args-reply.png" });
   await browser.close();
 })().catch((e) => { console.error("FAILED:", e.message); process.exit(1); });
