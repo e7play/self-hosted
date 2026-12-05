@@ -1,0 +1,33 @@
+// Smoke the channel mesh API end to end: create server+channel via API, enable mesh, bundle.
+const API = "http://localhost:18080/api", P = "E7Smoke!2026local";
+const j = async (m, p, b, t) => { const r = await fetch(API + p, { method: m, headers: { ...(t ? { "x-session-token": t } : {}), ...(b ? { "Content-Type": "application/json" } : {}) }, body: b ? JSON.stringify(b) : undefined }); return { status: r.status, body: await r.text() }; };
+const J = (x) => { try { return JSON.parse(x.body); } catch { return undefined; } };
+const tag = Math.floor(Math.random() * 90000 + 10000), email = "mesh" + tag + "@163.com";
+await j("POST", "/auth/account/create", { email, password: P });
+const T = J(await j("POST", "/auth/session/login", { email, password: P })).token;
+await j("POST", "/onboard/complete", { username: "mesh" + tag }, T);
+const server = J(await j("POST", "/servers/create", { name: "Mesh测试" + tag }, T));
+console.log("server:", server._id ?? server);
+const ch = J(await j("POST", "/servers/" + server._id + "/channels", { name: "开黑", type: "Text" }, T));
+console.log("channel:", ch._id);
+const en = await j("PUT", "/channels/" + ch._id + "/mesh", { region: "cn" }, T);
+console.log("enable:", en.status, J(en)?.status, J(en)?.node?.name, "my_ip:", J(en)?.my_ip);
+const b = J(await j("GET", "/channels/" + ch._id + "/mesh/bundle", undefined, T));
+console.log("bundle:", b?.provider, b?.easytier?.network_name, b?.easytier?.ipv4, "peers:", b?.easytier?.peers?.length);
+const hb = await j("PUT", "/channels/" + ch._id + "/mesh/heartbeat", { state: "online", virtual_ip: b?.easytier?.ipv4?.split("/")[0] }, T);
+console.log("heartbeat:", hb.status);
+const info = J(await j("GET", "/channels/" + ch._id + "/mesh", undefined, T));
+console.log("info members:", info?.members?.map((m) => m.user_id.slice(-6) + ":" + m.state + ":" + m.virtual_ip));
+const ipfix = await j("PATCH", "/channels/" + ch._id + "/mesh", { ip: "10.127.9.66" }, T);
+console.log("set ip:", ipfix.status, J(ipfix)?.my_ip);
+// second user (member of server) can also bundle; stranger cannot
+const email2 = "mesh2_" + tag + "@163.com";
+await j("POST", "/auth/account/create", { email: email2, password: P });
+const T2 = J(await j("POST", "/auth/session/login", { email: email2, password: P })).token;
+await j("POST", "/onboard/complete", { username: "mesh2" + tag }, T2);
+console.log("stranger info:", (await j("GET", "/channels/" + ch._id + "/mesh", undefined, T2)).status);
+const join = await j("POST", "/servers/" + server._id + "/join", { invite: J(await j("GET", "/servers/" + server._id + "/invites", undefined, T)).data?.[0]?._id }, T2).catch?.(() => null);
+const dis = await j("DELETE", "/channels/" + ch._id + "/mesh", undefined, T2);
+console.log("stranger disable:", dis.status);
+const dis2 = await j("DELETE", "/channels/" + ch._id + "/mesh", undefined, T);
+console.log("owner disable:", dis2.status);
