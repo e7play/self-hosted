@@ -69,5 +69,13 @@
 		}
 	}
 
+	route /runtime* {
+		uri strip_prefix /runtime
+		header Cache-Control "public, max-age=86400"
+		file_server {
+			root /srv/runtime
+		}
+	}
+
 	reverse_proxy http://web:5000
 }

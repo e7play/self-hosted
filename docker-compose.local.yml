@@ -89,6 +89,7 @@ services:
     - ./data/caddy-config:/config
     - ./stoat.json:/stoat.json
     - ./assets:/srv/assets
+    - ./runtime:/srv/runtime
     networks:
       default:
         aliases:
