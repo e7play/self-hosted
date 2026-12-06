@@ -77,6 +77,18 @@ services:
         aliases:
          - "${STOAT_DOMAIN:-caddy}"
 
+  # e7: 自建 Tailscale 控制面（可选；配置 headscale/config.yaml，说明 docs/headscale-plan.md）。
+  # 生产：Caddy 用 TLS 反代到 headscale:8080（Caddyfile 末尾有示例），STUN 走 UDP 3478。
+  headscale:
+    image: docker.io/headscale/headscale:0.29.8
+    restart: always
+    command: serve
+    volumes:
+      - ./headscale/config.yaml:/etc/headscale/config.yaml:ro
+      - ./data/headscale:/var/lib/headscale
+    ports:
+      - "3478:3478/udp"
+
   # API server
   api:
     image: ghcr.io/stoatchat/api:v0.16.5

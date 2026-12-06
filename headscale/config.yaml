@@ -1,0 +1,85 @@
+# e7 · Headscale（自建 Tailscale 控制面）— 本地开发配置
+# 镜像：headscale/headscale:0.29.8（distroless，入口 /ko-app/headscale，配置固定路径 /etc/headscale/config.yaml）
+# 修改后：docker compose -f docker-compose.local.yml up -d --force-recreate headscale
+#
+# 两个地址：
+#   server_url  = 客户端看得见的地址（tailscale up --login-server）。开发机上桌面端跑在 Windows 虚拟机里，
+#                 虚拟机经 10.0.2.2 访问宿主机回环端口，所以是 http://10.0.2.2:18081（compose 把 8080 绑到 127.0.0.1:18081）。
+#                 本机 Linux 桌面端用 http://127.0.0.1:18081；生产改成 https://hs.example.com 并由 Caddy 终止 TLS。
+#   api 容器访问 = http://headscale:8080（compose 网络别名），写进 /node add headscale 的 url。
+server_url: http://192.168.1.5:18081
+listen_addr: 0.0.0.0:8080
+metrics_listen_addr: 127.0.0.1:9090
+grpc_listen_addr: 127.0.0.1:50443
+grpc_allow_insecure: false
+
+noise:
+  private_key_path: /var/lib/headscale/noise_private.key
+
+prefixes:
+  v4: 100.64.0.0/10          # CGNAT 段；桌面端路由守卫只放行这一段
+  v6: fd7a:115c:a1e0::/48
+  allocation: sequential     # 成员 IP 可预期（100.64.0.1, 100.64.0.2 …）
+
+derp:
+  server:
+    enabled: true            # 内置 DERP + STUN。注意：客户端连 DERP 要求 TLS；开发用 http 时该区域不可用（客户端仍可直连）。
+    region_id: 999
+    region_code: e7
+    region_name: e7-local
+    private_key_path: /var/lib/headscale/derp_server_private.key
+    automatically_add_embedded_derp_region: true
+    stun_listen_addr: 0.0.0.0:3478
+  urls: []                   # 不用 Tailscale 官方 DERP（境外）
+  paths: []
+  auto_update_enabled: false
+  update_frequency: 24h
+
+disable_check_updates: true
+
+trusted_proxies: []          # 生产放在 Caddy 后面时填 compose 网络段（如 172.16.0.0/12），否则客户端可伪造来源 IP 头
+
+node:
+  expiry: 0                  # 节点默认不过期；生产建议 168h（成员到期后重新拉 bundle 即可续）。ephemeral 节点由 api 以 E7_HEADSCALE_EPHEMERAL 控制
+  ephemeral:
+    inactivity_timeout: 30m  # ephemeral 节点离线 30 分钟后自动删除
+
+database:
+  type: sqlite
+  debug: false
+  sqlite:
+    path: /var/lib/headscale/db.sqlite
+
+acme_url: ""
+acme_email: ""
+tls_letsencrypt_hostname: ""
+tls_client_auth_mode: relaxed
+
+log:
+  format: text
+  level: info
+
+dns:
+  magic_dns: false           # 我们 --accept-dns=false；不污染成员的 DNS
+  base_domain: ""
+  override_local_dns: false
+  nameservers:
+    split: {}
+  search_domains: []
+
+unix_socket: /var/run/headscale/headscale.sock   # CLI（docker compose exec headscale headscale …）免认证走这里；留空会启动失败
+unix_socket_permission: "0770"
+
+policy:
+  mode: database             # 必须是 database：api 通过 PUT /api/v1/policy 全量下发房间隔离 ACL（"db" 不被接受）
+  path: ""
+
+logtail:
+  enabled: false
+
+# 生产环境 Caddy（TLS）示例：
+#   hs.example.com {
+#     route /derp* { reverse_proxy http://headscale:8080 }      # DERP over websocket
+#     reverse_proxy http://headscale:8080                        # /api/v1, /ts2021, /key ...
+#   }
+#   另需暴露 UDP 3478（STUN）。

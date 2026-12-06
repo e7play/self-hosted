@@ -71,3 +71,9 @@
 
 	reverse_proxy http://web:5000
 }
+
+# e7: Headscale（Tailscale 控制面，可选）。去掉注释、换成你的域名；headscale/config.yaml 的
+# server_url 改成 https://<同一个域名>，trusted_proxies 填 compose 网段；STUN 的 UDP 3478 在 compose.yml 里放开。
+# hs.example.com {
+# 	reverse_proxy http://headscale:8080
+# }

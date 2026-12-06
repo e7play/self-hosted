@@ -102,6 +102,23 @@ services:
     volumes:
     - ../web/packages/client/dist:/usr/share/nginx/html:ro
     - ./nginx.local.conf:/etc/nginx/conf.d/default.conf:ro
+  # e7: 自建 Tailscale 控制面（Headscale）。配置见 headscale/config.yaml，说明见 docs/headscale-plan.md。
+  # 客户端 --login-server：Windows 虚拟机 http://10.0.2.2:18081，本机 http://127.0.0.1:18081；
+  # api 容器走 http://headscale:8080。生产把 Caddy 的 TLS 域名反代到 headscale:8080 并另开 UDP 3478。
+  headscale:
+    image: docker.io/headscale/headscale:0.29.8
+    restart: always
+    command: serve
+    volumes:
+      - ./headscale/config.yaml:/etc/headscale/config.yaml:ro
+      - ./data/headscale:/var/lib/headscale
+    ports:
+      - 18081:8080
+      - 3478:3478/udp
+    networks:
+      default:
+        aliases:
+        - headscale
   api:
     image: e7/api:local
     env_file:
