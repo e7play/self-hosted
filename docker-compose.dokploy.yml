@@ -1,0 +1,226 @@
+# e7 on Dokploy（Traefik 负责 80/443 + Let's Encrypt；Caddy 只做站内路由 /api /ws /autumn …）。
+# 用法见 docs/deployment.md §5.4：新建 Compose 类型应用 → 粘贴本文件 → 在 Environment 里填变量
+# （Dokploy 会写成 .env）→ 把配置包解到 /etc/dokploy/compose/<项目>/<应用>/ → Deploy。
+# 机密文件（secrets.env / e7.env / .env.web）在配置包里，不要放进 Dokploy 的 Environment。
+name: e7
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "20m"
+    max-file: "5"
+
+x-e7-service: &e7-service
+  restart: always
+  logging: *logging
+  env_file: secrets.env
+  volumes:
+    - type: bind
+      source: ./Revolt.toml
+      target: /Revolt.toml
+
+x-traefik-web: &traefik-web
+  # Dokploy: domains for compose apps are Traefik docker labels (web → redirect, websecure → letsencrypt)
+  traefik.enable: "true"
+  traefik.http.routers.e7-web.rule: Host(`${STOAT_DOMAIN:?在 Dokploy Environment 里填 STOAT_DOMAIN}`)
+  traefik.http.routers.e7-web.entrypoints: web
+  traefik.http.routers.e7-web.middlewares: redirect-to-https
+  traefik.http.routers.e7-secure.rule: Host(`${STOAT_DOMAIN:?在 Dokploy Environment 里填 STOAT_DOMAIN}`)
+  traefik.http.routers.e7-secure.entrypoints: websecure
+  traefik.http.routers.e7-secure.tls.certresolver: letsencrypt
+  traefik.http.services.e7-svc.loadbalancer.server.port: "80"
+
+services:
+  # ---- 基础设施：不发布端口，只在 compose 网络内 ------------------------------
+  database:
+    image: docker.io/mongo:8
+    restart: always
+    logging: *logging
+    volumes:
+      - ./data/db:/data/db
+    healthcheck:
+      test: echo 'db.runCommand("ping").ok' | mongosh localhost:27017/test --quiet
+      interval: 10s
+      timeout: 10s
+      retries: 5
+      start_period: 10s
+
+  redis:
+    image: valkey/valkey:9-alpine
+    restart: always
+    logging: *logging
+
+  rabbit:
+    image: docker.io/rabbitmq:4
+    restart: always
+    logging: *logging
+    environment:
+      RABBITMQ_DEFAULT_USER: rabbituser
+      RABBITMQ_DEFAULT_PASS: rabbitpass   # 与 generate_config.sh 写进 Revolt.toml 的 AMQP 地址一致；仅网络内部可达
+    volumes:
+      - ./data/rabbit:/var/lib/rabbitmq
+    healthcheck:
+      test: rabbitmq-diagnostics -q ping
+      interval: 10s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
+
+  minio:
+    image: docker.io/pgsty/silo
+    command: server /data
+    restart: always
+    logging: *logging
+    volumes:
+      - ./data/minio:/data
+    environment:
+      MINIO_ROOT_USER: minioautumn
+      MINIO_ROOT_PASSWORD: minioautumn
+      MINIO_DOMAIN: minio
+    networks:
+      default:
+        aliases:
+          - revolt-uploads.minio
+          - attachments.minio
+          - avatars.minio
+          - backgrounds.minio
+          - icons.minio
+          - banners.minio
+          - emojis.minio
+
+  createbuckets:
+    image: docker.io/pgsty/mc
+    depends_on:
+      - minio
+    entrypoint: "/bin/sh -c \" while ! /usr/bin/mc ready minio; do\\n  /usr/bin/mc alias set minio http://minio:9000 minioautumn minioautumn;\\n  echo 'Waiting minio...' && sleep 1;\\ndone; /usr/bin/mc mb minio/revolt-uploads; exit 0;\\n\"\n"
+    logging: *logging
+
+  # ---- LiveKit：信令 wss://域名/livekit 由 Traefik→Caddy→livekit:7880；媒体端口直接发布到宿主机 ----
+  livekit:
+    image: ghcr.io/stoatchat/livekit-server:v1.9.14
+    depends_on:
+      redis:
+        condition: service_started
+    command: --config /etc/livekit.yml
+    restart: always
+    logging: *logging
+    ports:
+      - "${LIVEKIT_TCP_PORT:-7881}:7881"
+      - "${LIVEKIT_UDP_RANGE:-50000-50100}:${LIVEKIT_UDP_RANGE:-50000-50100}/udp"
+    volumes:
+      - type: bind
+        source: ./livekit.yml
+        target: /etc/livekit.yml
+
+  # ---- 站内路由：Caddy 监听 :80（.env.web 里 HOSTNAME=:80），由 Traefik 转发进来 ----------------
+  caddy:
+    image: docker.io/caddy
+    restart: always
+    logging: *logging
+    labels: *traefik-web
+    env_file:
+      - .env.web
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./caddy:/etc/caddy/conf.d:ro
+      - ./data/caddy-data:/data
+      - ./data/caddy-config:/config
+      - ./stoat.json:/stoat.json:ro
+      - ./assets:/srv/assets:ro
+      - ./runtime:/srv/runtime:ro
+    networks:
+      default:
+        aliases:
+          - ${STOAT_DOMAIN:?在 Dokploy Environment 里填 STOAT_DOMAIN}   # Revolt.toml 的 https://域名 回调在网络内解析到 caddy
+      dokploy-network: {}
+
+  web:
+    image: ${E7_WEB_IMAGE:-e7/web:local}
+    restart: always
+    logging: *logging
+
+  # ---- 可选：Headscale。COMPOSE_PROFILES=headscale；https://hs.<域名> 由 Traefik 转发到 headscale:8080 ----
+  headscale:
+    profiles: ["headscale"]
+    image: docker.io/headscale/headscale:0.29.8
+    command: serve
+    restart: always
+    logging: *logging
+    labels:
+      traefik.enable: "true"
+      traefik.http.routers.e7-hs.rule: Host(`hs.${STOAT_DOMAIN}`)
+      traefik.http.routers.e7-hs.entrypoints: web
+      traefik.http.routers.e7-hs.middlewares: redirect-to-https
+      traefik.http.routers.e7-hs-secure.rule: Host(`hs.${STOAT_DOMAIN}`)
+      traefik.http.routers.e7-hs-secure.entrypoints: websecure
+      traefik.http.routers.e7-hs-secure.tls.certresolver: letsencrypt
+      traefik.http.services.e7-hs-svc.loadbalancer.server.port: "8080"
+    volumes:
+      - ./headscale/config.yaml:/etc/headscale/config.yaml:ro
+      - ./data/headscale:/var/lib/headscale
+    ports:
+      - "${HEADSCALE_STUN_PORT:-3478}:3478/udp"
+    networks:
+      default:
+        aliases: [headscale]
+      dokploy-network: {}
+
+  # ---- 8 个 Stoat 服务：镜像来自你的仓库（push-images.sh 推送）-----------------------------
+  api:
+    <<: *e7-service
+    image: ${E7_IMAGE_PREFIX:-e7}/api:${E7_IMAGE_TAG:-local}
+    env_file:
+      - secrets.env
+      - e7.env
+    depends_on:
+      database: { condition: service_healthy }
+      redis: { condition: service_started }
+      rabbit: { condition: service_healthy }
+
+  events:
+    <<: *e7-service
+    image: ${E7_IMAGE_PREFIX:-e7}/events:${E7_IMAGE_TAG:-local}
+    depends_on:
+      database: { condition: service_healthy }
+      redis: { condition: service_started }
+
+  autumn:
+    <<: *e7-service
+    image: ${E7_IMAGE_PREFIX:-e7}/file-server:${E7_IMAGE_TAG:-local}
+    depends_on:
+      database: { condition: service_healthy }
+      createbuckets: { condition: service_started }
+
+  january:
+    <<: *e7-service
+    image: ${E7_IMAGE_PREFIX:-e7}/proxy:${E7_IMAGE_TAG:-local}
+
+  gifbox:
+    <<: *e7-service
+    image: ${E7_IMAGE_PREFIX:-e7}/gifbox:${E7_IMAGE_TAG:-local}
+
+  crond:
+    <<: *e7-service
+    image: ${E7_IMAGE_PREFIX:-e7}/crond:${E7_IMAGE_TAG:-local}
+    depends_on:
+      database: { condition: service_healthy }
+      minio: { condition: service_started }
+
+  pushd:
+    <<: *e7-service
+    image: ${E7_IMAGE_PREFIX:-e7}/pushd:${E7_IMAGE_TAG:-local}
+    depends_on:
+      database: { condition: service_healthy }
+      redis: { condition: service_started }
+      rabbit: { condition: service_healthy }
+
+  voice-ingress:
+    <<: *e7-service
+    image: ${E7_IMAGE_PREFIX:-e7}/voice-ingress:${E7_IMAGE_TAG:-local}
+    depends_on:
+      database: { condition: service_healthy }
+      rabbit: { condition: service_healthy }
+
+networks:
+  dokploy-network:
+    external: true    # Dokploy 的 Traefik 所在网络
