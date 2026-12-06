@@ -134,10 +134,20 @@ services:
           - ${STOAT_DOMAIN:?在 Dokploy Environment 里填 STOAT_DOMAIN}   # Revolt.toml 的 https://域名 回调在网络内解析到 caddy
       dokploy-network: {}
 
+  # 镜像来自 GitHub Actions（ghcr.io/e7play/e7/web，见 docs/deployment.md §3.4）：构建时是占位符，启动时用 VITE_* 注入本实例地址
+  # （变量名 = web/docker/inject.js）。换成 push-images.sh 推的本地 nginx 镜像（deploy/Dockerfile.web）时这些变量被忽略。
   web:
     image: ${E7_WEB_IMAGE:-e7/web:local}
     restart: always
     logging: *logging
+    environment:
+      VITE_HOST: ${STOAT_DOMAIN:?在 Dokploy Environment 里填 STOAT_DOMAIN}
+      VITE_API_URL: https://${STOAT_DOMAIN}/api
+      VITE_DEV_WS_URL: wss://${STOAT_DOMAIN}/ws
+      VITE_DEV_MEDIA_URL: https://${STOAT_DOMAIN}/autumn
+      VITE_DEV_PROXY_URL: https://${STOAT_DOMAIN}/january
+      VITE_DEV_GIFBOX_URL: https://${STOAT_DOMAIN}/gifbox
+      VITE_GIFBOX_API_KEY: ${E7_GIFBOX_API_KEY:-}
 
   # ---- 可选：Headscale。COMPOSE_PROFILES=headscale；https://hs.<域名> 由 Traefik 转发到 headscale:8080 ----
   headscale:
