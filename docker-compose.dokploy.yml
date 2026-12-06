@@ -1,6 +1,7 @@
 # e7 on Dokploy（Traefik 负责 80/443 + Let's Encrypt；Caddy 只做站内路由 /api /ws /autumn …）。
 # 用法见 docs/deployment.md §5.4：新建 Compose 类型应用 → 粘贴本文件 → 在 Environment 里填变量
-# （Dokploy 会写成 .env）→ 把配置包解到 /etc/dokploy/compose/<项目>/<应用>/ → Deploy。
+# （Dokploy 会写成 code/.env）。重要：Dokploy 每次部署都会重建 code/ 目录，所以配置和数据一律放在
+# code/ 的上一级：E7_DIR=/etc/dokploy/compose/<项目>/<应用>，配置包解到那里（不是 code/）。
 # 机密文件（secrets.env / e7.env / .env.web）在配置包里，不要放进 Dokploy 的 Environment。
 name: e7
 
@@ -13,10 +14,10 @@ x-logging: &logging
 x-e7-service: &e7-service
   restart: always
   logging: *logging
-  env_file: secrets.env
+  env_file: ${E7_DIR:?}/secrets.env
   volumes:
     - type: bind
-      source: ./Revolt.toml
+      source: ${E7_DIR:?设 E7_DIR=/etc/dokploy/compose/<项目>/<应用>（code/ 的上一级，Dokploy 每次部署会重建 code/）}/Revolt.toml
       target: /Revolt.toml
 
 x-traefik-web: &traefik-web
@@ -37,7 +38,7 @@ services:
     restart: always
     logging: *logging
     volumes:
-      - ./data/db:/data/db
+      - ${E7_DIR:?}/data/db:/data/db
     healthcheck:
       test: echo 'db.runCommand("ping").ok' | mongosh localhost:27017/test --quiet
       interval: 10s
@@ -58,7 +59,7 @@ services:
       RABBITMQ_DEFAULT_USER: rabbituser
       RABBITMQ_DEFAULT_PASS: rabbitpass   # 与 generate_config.sh 写进 Revolt.toml 的 AMQP 地址一致；仅网络内部可达
     volumes:
-      - ./data/rabbit:/var/lib/rabbitmq
+      - ${E7_DIR:?}/data/rabbit:/var/lib/rabbitmq
     healthcheck:
       test: rabbitmq-diagnostics -q ping
       interval: 10s
@@ -72,7 +73,7 @@ services:
     restart: always
     logging: *logging
     volumes:
-      - ./data/minio:/data
+      - ${E7_DIR:?}/data/minio:/data
     environment:
       MINIO_ROOT_USER: minioautumn
       MINIO_ROOT_PASSWORD: minioautumn
@@ -109,7 +110,7 @@ services:
       - "${LIVEKIT_UDP_RANGE:-50000-50100}:${LIVEKIT_UDP_RANGE:-50000-50100}/udp"
     volumes:
       - type: bind
-        source: ./livekit.yml
+        source: ${E7_DIR:?}/livekit.yml
         target: /etc/livekit.yml
 
   # ---- 站内路由：Caddy 监听 :80（.env.web 里 HOSTNAME=:80），由 Traefik 转发进来 ----------------
@@ -119,15 +120,15 @@ services:
     logging: *logging
     labels: *traefik-web
     env_file:
-      - .env.web
+      - ${E7_DIR:?}/.env.web
     volumes:
-      - ./Caddyfile:/etc/caddy/Caddyfile:ro
-      - ./caddy:/etc/caddy/conf.d:ro
-      - ./data/caddy-data:/data
-      - ./data/caddy-config:/config
-      - ./stoat.json:/stoat.json:ro
-      - ./assets:/srv/assets:ro
-      - ./runtime:/srv/runtime:ro
+      - ${E7_DIR:?}/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ${E7_DIR:?}/caddy:/etc/caddy/conf.d:ro
+      - ${E7_DIR:?}/data/caddy-data:/data
+      - ${E7_DIR:?}/data/caddy-config:/config
+      - ${E7_DIR:?}/stoat.json:/stoat.json:ro
+      - ${E7_DIR:?}/assets:/srv/assets:ro
+      - ${E7_DIR:?}/runtime:/srv/runtime:ro
     networks:
       default:
         aliases:
@@ -166,8 +167,8 @@ services:
       traefik.http.routers.e7-hs-secure.tls.certresolver: letsencrypt
       traefik.http.services.e7-hs-svc.loadbalancer.server.port: "8080"
     volumes:
-      - ./headscale/config.yaml:/etc/headscale/config.yaml:ro
-      - ./data/headscale:/var/lib/headscale
+      - ${E7_DIR:?}/headscale/config.yaml:/etc/headscale/config.yaml:ro
+      - ${E7_DIR:?}/data/headscale:/var/lib/headscale
     ports:
       - "${HEADSCALE_STUN_PORT:-3478}:3478/udp"
     networks:
@@ -180,8 +181,8 @@ services:
     <<: *e7-service
     image: ${E7_IMAGE_PREFIX:-e7}/api:${E7_IMAGE_TAG:-local}
     env_file:
-      - secrets.env
-      - e7.env
+      - ${E7_DIR:?}/secrets.env
+      - ${E7_DIR:?}/e7.env
     depends_on:
       database: { condition: service_healthy }
       redis: { condition: service_started }
