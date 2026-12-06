@@ -225,7 +225,7 @@ await page.locator(".settings_sidebar").waitFor({ timeout: 10000 });
 await page.locator("[data-e7-agpl]").waitFor({ timeout: 5000 });
 const side = (await page.locator(".settings_sidebar").innerText()).replace(/\s+/g, " ");
 const rowsWithLinks = (await page.locator('.settings_sidebar a:has-text("捐赠"), .settings_sidebar a:has-text("源代码")').count());
-check("settings sidebar: brand section title (rendered uppercase) + operator feedback entry, no Donate / Source Code rows without links", /E7 PLAY/.test(side) && /向 Dynamic 提供反馈/.test(side) && rowsWithLinks === 0, side.slice(0, 160) + " rows=" + rowsWithLinks);
+check("settings sidebar: brand section title (rendered verbatim) + operator feedback entry, no Donate / Source Code rows without links", /E7 Play/.test(side) && !/E7 PLAY/.test(side) && /向 Dynamic 提供反馈/.test(side) && rowsWithLinks === 0, side.slice(0, 160) + " rows=" + rowsWithLinks);
 const agplText = (await page.locator("[data-e7-agpl]").innerText()).replace(/\s+/g, " ");
 check("settings sidebar: AGPL block (Powered by Stoat → upstream, license line, source note)", (await page.locator('[data-e7-agpl] a[href="https://github.com/stoatchat"]').count()) === 1 && /AGPL-3\.0 · © Stoat contributors/.test(agplText) && /本实例的源代码可向实例管理员索取/.test(agplText), agplText);
 const agplAboveLogout = await page.evaluate(() => { const a = document.querySelector("[data-e7-agpl]"); const l = document.querySelector("[data-e7-logout]"); return !!(a && l) && (a.compareDocumentPosition(l) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0; });
@@ -235,6 +235,22 @@ await page.locator('.settings_sidebar a:has-text("向 Dynamic 提供反馈")').c
 await page.locator("[data-e7-feedback-note]").waitFor({ timeout: 5000 });
 const note = (await page.locator("[data-e7-feedback-note]").innerText()).trim();
 check("feedback page: cards without a URL hidden, instance-admin note shown, no stoatchat card links", note === "如需提供反馈，请联系实例管理员。" && (await page.locator('a[href*="github.com/orgs/stoatchat"]').count()) === 0, note + " cards=" + (await page.locator('a[href*="github.com/orgs/stoatchat"]').count()));
+console.log("--- scenario 8: logged-out pages carry no upstream (stoat.chat) links; legal footer hidden while links are unset (decoupling P0) ---");
+{ // fresh context: no session, so /login stays on the login page
+  const ctx2 = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  const p2 = await ctx2.newPage();
+  await p2.goto("http://localhost:18080/login");
+  await p2.waitForTimeout(2500);
+  const upstream = await p2.locator('a[href*="stoat.chat"], a[href*="revolt.chat"], a[href*="github.com/stoatchat"], a[href*="ko-fi.com"]').count();
+  const legalNav = await p2.locator('nav[aria-label="Legal"], nav[aria-label="Source"]').count();
+  const upsell = await p2.locator("text=Download for desktop").count();
+  check("login page: no stoat.chat / upstream links anywhere, legal footer + source icon hidden while links unset, no desktop upsell without links.download", upstream === 0 && legalNav === 0 && upsell === 0, "upstream=" + upstream + " legalNav=" + legalNav + " upsell=" + upsell);
+  const cfg = (await j("GET", "/e7/config")).data;
+  const cfgKeys = Object.keys(cfg?.links ?? {});
+  const known = ["donate", "feedback", "feedback_features", "source", "powered_by", "terms", "privacy", "support", "legal", "download"];
+  check("/e7/config: brand + links object; every served link key is one the client knows (incl. terms/privacy/support/legal/download)", typeof cfg?.brand?.name === "string" && typeof cfg?.brand?.operator === "string" && cfgKeys.every((k) => known.includes(k)), "brand=" + cfg?.brand?.name + " keys=" + cfgKeys.join(","));
+  await ctx2.close();
+}
 await browser.close();
 console.log(fails ? "RESULT: " + fails + " failed" : "RESULT: all passed");
 process.exit(fails ? 1 : 0);
