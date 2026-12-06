@@ -12,3 +12,6 @@ stoat.json
 compose.override.yml
 logs/
 e7.env
+
+# e7 production stack variables (contains your domain / registry)
+.env.production

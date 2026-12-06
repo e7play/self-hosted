@@ -23,11 +23,16 @@ prefixes:
 
 derp:
   server:
-    enabled: true            # 内置 DERP + STUN。注意：客户端连 DERP 要求 TLS；开发用 http 时该区域不可用（客户端仍可直连）。
+    # 内置 DERP + STUN。客户端连 DERP 要求 TLS：开发环境是 http，开着只会让客户端反复报
+    # "tls: first record does not look like a TLS handshake"（登录和局域网直连不受影响）。
+    # 生产把 enabled / automatically_add_embedded_derp_region 改回 true，并由 Caddy 提供 TLS。
+    enabled: true
     region_id: 999
     region_code: e7
     region_name: e7-local
     private_key_path: /var/lib/headscale/derp_server_private.key
+    # Headscale refuses to start with an empty DERP map, so the embedded region must stay
+    # registered even in dev (clients only warn about the TLS handshake and connect directly).
     automatically_add_embedded_derp_region: true
     stun_listen_addr: 0.0.0.0:3478
   urls: []                   # 不用 Tailscale 官方 DERP（境外）
