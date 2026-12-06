@@ -34,13 +34,15 @@ x-traefik-web: &traefik-web
 services:
   # ---- 基础设施：不发布端口，只在 compose 网络内 ------------------------------
   database:
-    image: docker.io/mongo:8
+    # MongoDB 5.0+ 需要 CPU 支持 AVX；老 VPS 没有 AVX 时设 MONGO_IMAGE=docker.io/mongo:4.4（Stoat 未用到 5.0+ 的聚合算子）
+    image: ${MONGO_IMAGE:-docker.io/mongo:8}
     restart: always
     logging: *logging
     volumes:
       - ${E7_DIR:?}/data/db:/data/db
     healthcheck:
-      test: echo 'db.runCommand("ping").ok' | mongosh localhost:27017/test --quiet
+      # mongo:8 自带 mongosh，mongo:4.4 只有旧版 mongo shell —— 两个都试
+      test: ["CMD-SHELL", "mongosh --quiet --eval 'db.runCommand(\"ping\").ok' localhost/test 2>/dev/null || mongo --quiet --eval 'db.runCommand(\"ping\").ok' localhost/test"]
       interval: 10s
       timeout: 10s
       retries: 5
