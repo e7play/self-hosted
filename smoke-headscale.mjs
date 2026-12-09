@@ -1,6 +1,7 @@
 // e7 Headscale smoke: register our own control plane through @systembot, enable a channel
 // with provider=headscale, fetch a bundle, register a real tailscale client with it, read the
-// member list back from the Headscale API, then disable the room and check the cleanup.
+// member list back from the Headscale API, kick one member (its client must lose the network,
+// the other must not), then disable the room and check the cleanup.
 //   HS_API_KEY=$(docker compose -f docker-compose.local.yml exec -T headscale /ko-app/headscale apikeys create --expiration 1d) node smoke-headscale.mjs
 // Needs: stack up (api + headscale), image docker.io/tailscale/tailscale:latest for the client containers.
 const API = "http://localhost:18080/api";
@@ -110,6 +111,17 @@ await sleep(2000);
 out.ping_same_room = (await sh(`docker exec hs-smoke-1 tailscale ping -c 1 --timeout 5s ${out.guest_ip} 2>&1 || true`)).trim().split("\n").slice(-1)[0];
 info = await j("GET", "/channels/" + ch._id + "/mesh", undefined, guest.T);
 out.info_two_members = { my_ip: info.data?.my_ip, members: info.data?.members?.map((m) => m.user_id.slice(-6) + ":" + m.state + ":" + m.virtual_ip) };
+
+// 4b. kick the guest: the control plane drops their node at once, the other member is untouched
+const kick = await j("DELETE", "/channels/" + ch._id + "/mesh/members/" + guest.id, undefined, admin.T);
+out.kick = { status: kick.status, can_manage: kick.data?.can_manage, members: kick.data?.members?.map((m) => m.user_id.slice(-6) + ":" + m.state) };
+await sleep(5000);
+// NeedsLogin is what a client whose node was deleted falls back to; keep the raw text so a surprise is visible.
+out.client2_raw = (await sh("docker exec hs-smoke-2 tailscale status --json 2>&1 || true")).slice(0, 400);
+// containerboot exits the client once its node is gone: "is not running" is a kick that worked.
+out.client2_state_after_kick = /is not running/.test(out.client2_raw) ? "exited" : (JSON.parse(out.client2_raw || "{}").BackendState ?? out.client2_raw.slice(0, 80));
+out.client1_state_after_kick = JSON.parse(await sh("docker exec hs-smoke-1 tailscale status --json 2>/dev/null || echo '{}'")).BackendState;
+out.ping_after_kick = (await sh(`docker exec hs-smoke-1 tailscale ping -c 1 --timeout 5s ${out.guest_ip} 2>&1 || true`)).trim().split("\n").slice(-1)[0];
 
 // 5. disable: control-plane user + ACL entry gone, clients lose the network
 const dis = await j("DELETE", "/channels/" + ch._id + "/mesh", undefined, admin.T);

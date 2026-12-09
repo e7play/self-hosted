@@ -129,9 +129,15 @@ await page.locator(MEMBERS).first().waitFor({ timeout: 5000 }).catch(() => {});
 const readClipboard = () => page.evaluate(() => navigator.clipboard.readText()).catch((e) => "ERR " + String(e).slice(0, 80));
 const parkMouse = async () => { await page.mouse.move(20, 20); await page.waitForTimeout(400); }; // let hover tooltips close before the next click
 const memberRow = page.locator('[data-e7-mesh-member="' + myId + '"]');
-const ipText = (await memberRow.locator("[data-e7-mesh-ip]").innerText().catch(() => "")).trim();
+// The row prints the name only; the address lives on the copy button (tooltip + clipboard). Expected value: what the mock sidecar reported.
+const ipText = String(await page.evaluate(() => window.__mockRooms?.state?.virtualIp ?? "")).trim();
+const rowText = (await memberRow.innerText().catch(() => "")).replace(/\s+/g, " ");
 check("A: member sidebar shows the mesh members block", (await page.locator(MEMBERS).count()) === 1 && /组网成员/.test(await page.locator(MEMBERS).first().innerText().catch(() => "")));
-check("A: own member row shows user + state + virtual IP + copy button", (await memberRow.count()) === 1 && (await memberRow.innerText()).includes("sw" + tag) && /(在线|连接)/.test(await memberRow.innerText()) && /^\d+\.\d+\.\d+\.\d+$/.test(ipText) && (await memberRow.locator("[data-e7-copy-ip]").count()) === 1, ipText);
+check("A: own member row shows the name + copy button only (no IP / state text)", (await memberRow.count()) === 1 && rowText.includes("sw" + tag) && /^\d+\.\d+\.\d+\.\d+$/.test(ipText) && !rowText.includes(ipText) && !/(在线|连接|离线)/.test(rowText) && (await memberRow.locator("[data-e7-mesh-ip]").count()) === 0 && (await memberRow.locator("[data-e7-copy-ip]").count()) === 1, rowText);
+await memberRow.locator("[data-e7-copy-ip]").hover(); await page.waitForTimeout(500);
+const copyTip = (await page.locator("#floating").innerText().catch(() => "")).replace(/\s+/g, " ");
+check("A: copy button tooltip names the address", copyTip.includes(ipText), copyTip.slice(0, 60));
+await page.mouse.move(20, 20); await page.waitForTimeout(400); // close the tooltip before clicking
 await memberRow.locator("[data-e7-copy-ip]").click(); await page.waitForTimeout(400);
 check("A: copy button flashes copied feedback", (await memberRow.locator('[data-e7-copy-ip="copied"]').count()) === 1);
 await parkMouse();
