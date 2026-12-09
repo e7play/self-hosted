@@ -1,0 +1,27 @@
+# e7-mesh-join — headless mesh member (game server, HTTP API, anything TCP) that only the
+# channel's members can reach. Copy to /etc/systemd/system/e7-mesh-join.service, the env file
+# to /etc/e7-mesh-join.env (chmod 600), then:
+#   systemctl daemon-reload && systemctl enable --now e7-mesh-join
+# The virtual IP is printed by "journalctl -u e7-mesh-join" and posted in the channel; bind
+# your service to it (e.g. Minecraft server.properties: server-ip=<ip>).
+[Unit]
+Description=e7 mesh member (%E7_CHANNEL%)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+EnvironmentFile=/etc/e7-mesh-join.env
+# Non-root with exactly what easytier-core needs to create its TUN interface — no setcap required.
+DynamicUser=yes
+StateDirectory=e7-mesh-join
+Environment=E7_RUNTIME_DIR=/var/lib/e7-mesh-join/runtime
+CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW
+AmbientCapabilities=CAP_NET_ADMIN CAP_NET_RAW
+Restart=on-failure
+RestartSec=5
+KillSignal=SIGTERM
+TimeoutStopSec=15
+
+[Install]
+WantedBy=multi-user.target
