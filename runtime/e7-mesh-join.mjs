@@ -23,7 +23,9 @@
 //   E7_ANNOUNCE_TEXT  message template with {host} {ip} {port}
 //   E7_WS             auto | 1 | 0 — listen to the bonfire push events (needs Node >= 22)
 //
-// Exit codes: 0 membership ended / SIGTERM (systemd Restart=on-failure will not loop), 1 bad setup, 2 runtime failure.
+// Exit codes: 0 membership ended / SIGTERM; 1 missing configuration; 2 setup problem (runtime
+// source not allowed, no unzip, no TUN…) — 1 and 2 are NOT restarted by systemd; 3 transient
+// network error — restarted.
 
 import { createHash, randomUUID } from "node:crypto";
 import { spawn, execFile } from "node:child_process";
@@ -87,7 +89,14 @@ const run = (file, args, timeout = 60_000) =>
   });
 
 // ---- EasyTier runtime: manifest -> download -> sha256 -> unzip (same rules as the desktop app) ----
+// Allowed sources: the official GitHub release, any E7_RUNTIME_URL_EXTRA prefixes (the server
+// admin's), and — always — the instance's own origin: a runtime it serves itself is as trusted
+// as its API. (The sha256 from the manifest is verified regardless of where the bytes came from.)
 const ALLOWLIST = ["https://github.com/EasyTier/EasyTier/releases/", "https://gh-proxy.com/", "https://ghfast.top/"];
+const runtimeUrlAllowed = (url) =>
+  ALLOWLIST.some((p) => url.startsWith(p)) ||
+  (env.E7_RUNTIME_URL_EXTRA || "").split(",").some((p) => p.trim() && url.startsWith(p.trim())) ||
+  (() => { try { return new URL(url).origin === new URL(API).origin; } catch { return false; } })();
 const findFile = (dir, name) => {
   if (!existsSync(dir)) return;
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
@@ -107,8 +116,10 @@ async function ensureEasytierCore() {
   let core = findFile(dir, "easytier-core");
   if (!core) {
     log(`downloading EasyTier ${entry.version} from ${entry.url}`);
-    if (!ALLOWLIST.some((p) => entry.url.startsWith(p)) && !(env.E7_RUNTIME_URL_EXTRA || "").split(",").some((p) => p.trim() && entry.url.startsWith(p.trim())))
-      throw new Error(`runtime url not allowed: ${entry.url}`);
+    if (!runtimeUrlAllowed(entry.url)) {
+      // a permanent setup problem: exit 2 so systemd does not retry in a loop
+      throw Object.assign(new Error(`runtime url not allowed: ${entry.url} (allowed: GitHub release, this instance's origin, E7_RUNTIME_URL_EXTRA)`), { processExitCode: 2 });
+    }
     mkdirSync(path.dirname(dir), { recursive: true });
     const res = await fetch(entry.url);
     if (!res.ok) throw new Error(`download ${res.status}`);
@@ -314,7 +325,11 @@ try {
   await joinOnce();
 } catch (e) {
   log("cannot join: " + e.message);
-  process.exit(2);
+  // Exit codes decide what systemd does next (RestartPreventExitStatus=1 2 in the unit):
+  //   0 membership already ended   3 transient (network) -> restarted   anything else: fix the setup.
+  if (ended.has(e.type)) process.exit(0);
+  if (/fetch failed|ECONNRESET|ECONNREFUSED|ETIMEDOUT|ENOTFOUND|EAI_AGAIN/.test(e.message)) process.exit(3);
+  process.exit(e.processExitCode ?? 2);
 }
 const beat = () => api("PUT", `/channels/${CHANNEL}/mesh/heartbeat`, { state: "online", virtual_ip: virtualIp }).catch(onRefused);
 heartbeat = setInterval(beat, 30_000);

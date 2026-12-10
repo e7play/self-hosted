@@ -5,7 +5,7 @@
 # The virtual IP is printed by "journalctl -u e7-mesh-join" and posted in the channel; bind
 # your service to it (e.g. Minecraft server.properties: server-ip=<ip>).
 [Unit]
-Description=e7 mesh member (%E7_CHANNEL%)
+Description=e7 mesh member (headless)
 After=network-online.target
 Wants=network-online.target
 
@@ -22,6 +22,8 @@ CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW
 AmbientCapabilities=CAP_NET_ADMIN CAP_NET_RAW
 Restart=on-failure
 RestartSec=5
+# 1 = missing configuration, 2 = setup problem (runtime source, TUN, unzip): do not loop on those.
+RestartPreventExitStatus=1 2
 KillSignal=SIGTERM
 TimeoutStopSec=15
 
