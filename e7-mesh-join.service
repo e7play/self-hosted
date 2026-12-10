@@ -12,6 +12,8 @@ Wants=network-online.target
 [Service]
 Type=simple
 EnvironmentFile=/etc/e7-mesh-join.env
+# Node >= 18 from the default PATH (/usr/bin/env node); >= 22 also gets instant push events.
+ExecStart=/usr/bin/env node /usr/local/bin/e7-mesh-join.mjs
 # Non-root with exactly what easytier-core needs to create its TUN interface — no setcap required.
 DynamicUser=yes
 StateDirectory=e7-mesh-join
