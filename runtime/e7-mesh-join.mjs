@@ -158,6 +158,93 @@ function haveNetCaps() {
   }
 }
 
+// ---- safety: the LAN must not overlap the room, and the TUN must never carry anything else ----
+// The desktop sidecar has a route guard; a headless server needs it even more: if the tunnel
+// takes over the default route or the host's own subnet, the box is gone (SSH included).
+const ip2int = (ip) => ip.split(".").reduce((n, o) => ((n << 8) + Number(o)) >>> 0, 0);
+const maskOf = (bits) => (bits === 0 ? 0 : (0xffffffff << (32 - bits)) >>> 0);
+const int2ip = (n) => [n >>> 24, (n >>> 16) & 255, (n >>> 8) & 255, n & 255].join(".");
+const parseCidr = (s) => {
+  const [ip, bitsRaw] = s.split("/");
+  const bits = bitsRaw === undefined ? 32 : Number(bitsRaw);
+  const mask = maskOf(bits);
+  const base = (ip2int(ip) & mask) >>> 0;
+  // text is the network address ("10.127.70.0/24"), whatever form the bundle used
+  return { text: `${int2ip(base)}/${bits}`, bits, mask, base };
+};
+const contains = (outer, inner) => ((inner.base & outer.mask) >>> 0) === outer.base;
+const overlaps = (a, b) => contains(a, b) || contains(b, a);
+
+/** Routes of the main table: [{ text, cidr, dev }] (default = 0.0.0.0/0). */
+async function routes() {
+  const out = [];
+  for (const line of (await run("ip", ["-4", "route", "show"], 10_000)).split("\n")) {
+    const t = line.trim();
+    if (!t) continue;
+    const dest = t.split(/\s+/)[0];
+    const cidr = parseCidr(dest === "default" ? "0.0.0.0/0" : dest);
+    const dev = t.match(/\bdev (\S+)/)?.[1] ?? "";
+    out.push({ text: t, cidr, dev });
+  }
+  return out;
+}
+
+/**
+ * Refuse to join when the room's subnet collides with anything this host already routes
+ * (its LAN, other tunnels, datacentre networks): the TUN route would black-hole that range.
+ */
+async function assertSubnetFree(roomCidr) {
+  const problems = [];
+  for (const r of await routes()) {
+    if (r.cidr.bits === 0 || r.cidr.bits === 32 && r.cidr.base === ip2int(virtualIp)) continue;
+    if (overlaps(roomCidr, r.cidr)) problems.push(`route ${r.text}`);
+  }
+  for (const [name, addrs] of Object.entries(os.networkInterfaces())) {
+    for (const a of addrs ?? []) {
+      if (a.family !== "IPv4" || a.internal) continue;
+      const bits = a.netmask.split(".").reduce((n, o) => n + Number(o).toString(2).replaceAll("0", "").length, 0);
+      const local = parseCidr(`${a.address}/${bits}`);
+      if (overlaps(roomCidr, local)) problems.push(`interface ${name} (${a.address}/${bits})`);
+    }
+  }
+  if (problems.length) {
+    throw Object.assign(
+      new Error(`the room's subnet ${roomCidr.text} overlaps this host: ${problems.join("; ")} — joining would black-hole it (pick a channel on another node / subnet pool)`),
+      { processExitCode: 2 },
+    );
+  }
+}
+
+let guardTimer;
+/** Kill the core and leave for good if any route other than the room's /24 shows up on the TUN. */
+async function startRouteGuard(roomCidr) {
+  const name = Object.entries(os.networkInterfaces()).find(([, addrs]) => addrs?.some((a) => a.address === virtualIp))?.[0];
+  if (!name) return log("route guard: could not find the TUN interface, not armed");
+  log(`route guard armed on ${name}: only ${roomCidr.text} may be routed through it`);
+  const check = async () => {
+    if (stopping || rejoining || !proc) return;
+    let bad;
+    try {
+      for (const r of await routes()) {
+        if (r.dev !== name) continue;
+        if (!contains(roomCidr, r.cidr)) { bad = r.text; break; }
+      }
+    } catch (e) {
+      return log(`route guard: cannot read routes: ${e.message}`);
+    }
+    if (!bad) return;
+    log(`ROUTE GUARD: unexpected route "${bad}" on ${name} — tearing the tunnel down and leaving`);
+    clearInterval(guardTimer);
+    stopping = true; // the core's exit handler must not re-join
+    if (proc) proc.kill("SIGKILL");
+    proc = undefined;
+    try { await Promise.race([api("PUT", `/channels/${CHANNEL}/mesh/heartbeat`, { state: "offline" }), sleep(3000)]); } catch {}
+    log("stopped by route guard (exit 2; systemd will not restart — check the room's other members)");
+    process.exit(2);
+  };
+  guardTimer = setInterval(() => void check(), 10_000);
+}
+
 // ---- joining --------------------------------------------------------------------------
 async function waitInterface(ip, timeoutMs) {
   const until = Date.now() + timeoutMs;
@@ -192,7 +279,11 @@ async function joinEasytier(bundle) {
   });
   virtualIp = et.ipv4?.split("/")[0];
   if (!virtualIp) throw new Error("bundle has no IPv4 address");
+  const roomCidr = parseCidr(et.ipv4);
+  await assertSubnetFree(roomCidr);
+  log(`subnet check ok: ${roomCidr.text} does not touch this host's networks`);
   await waitInterface(virtualIp, 30_000);
+  await startRouteGuard(roomCidr);
 }
 
 async function joinTailscale(bundle) {
@@ -241,6 +332,7 @@ async function joinOnce() {
 }
 
 async function leaveNetwork() {
+  clearInterval(guardTimer);
   if (proc) {
     const p = proc;
     proc = undefined;

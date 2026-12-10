@@ -79,6 +79,19 @@ const served = http.createServer((req, res) => res.end("hello from the headless 
 await new Promise((r) => served.listen(PORT, botIp, r));
 served_close = () => served.close();
 check("service bound to the virtual IP is up locally", await fetch(`http://${botIp}:${PORT}/`).then((r) => r.text()).catch(() => "") === "hello from the headless member\n");
+check("safety: subnet pre-flight passed and the route guard is armed", /subnet check ok/.test(out.join("")) && /route guard armed on \S+: only 10\.\d+\.\d+\.0\/24/.test(out.join("")), out.join("").match(/(subnet check ok[^\n]*|route guard armed[^\n]*)/g)?.join(" | ").slice(0, 160));
+if (process.env.QUICK) {
+  // QUICK: no container member — just prove the safety net + a clean stop
+  child.kill("SIGTERM");
+  const r = await Promise.race([exited, sleep(20000).then(() => ({ code: "timeout" }))]);
+  check("SIGTERM: offline heartbeat + core stopped, exit 0", r.code === 0 && /stopped/.test(out.join("")), `exit ${r.code}`);
+  // by exact process name: a -f pattern would match this very shell's command line
+  const cores = sh("pgrep -xc easytier-core || true").trim();
+  check("no easytier-core left behind", cores === "" || cores === "0", "cores: " + cores);
+  served_close();
+  console.log(fails ? "RESULT: " + fails + " FAILED" : "RESULT: all passed (quick)");
+  process.exit(fails ? 1 : 0);
+}
 
 // a second member, in a container with its own netns, reaches it through the mesh
 const bb = (await j("PUT", "/channels/" + ch._id + "/mesh/bundle", { confirm: true }, B.token)).data?.easytier;
