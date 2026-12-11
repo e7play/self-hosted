@@ -1,6 +1,7 @@
 // e7 IF1 smoke: systembot provisioning, friend auto-accept, slash commands, reserved names.
 const API = "http://localhost:18080/api";
-const SYS = "01K7E7E7E7E7E7E7E7E7E7E7E7";
+// @systembot lives on upstream's system account since fe9dc288 (revolt_models::v0::SYSTEM_USER_ID).
+const SYS = "00000000000000000000000000";
 const j = async (method, path, body, token) => {
   const r = await fetch(API + path, { method, headers: { ...(token ? { "x-session-token": token } : {}), ...(body ? { "Content-Type": "application/json", "Idempotency-Key": crypto.randomUUID() } : {}) }, body: body ? JSON.stringify(body) : undefined });
   const text = await r.text(); let data; try { data = JSON.parse(text); } catch { data = text; }
