@@ -1,3 +1,5 @@
+> **e7 fork of [stoatchat/self-hosted](https://github.com/stoatchat/self-hosted).** Our changes live on the `e7` branch: production compose is `docker-compose.prod.yml` / `docker-compose.dokploy.yml` (images from `ghcr.io/e7play/e7`, built by GitHub Actions from our forks of [stoatchat/stoatchat](https://github.com/e7play/stoatchat) and [stoatchat/for-web](https://github.com/e7play/for-web)); the upstream `compose.yml` below still points at the official images and has no e7 code. Powered by Stoat · AGPL-3.0 · Third-party instance, not affiliated with the Stoat team. Upstream README follows.
+
 <div align="center">
 <h1>
   Stoat Self-Hosted

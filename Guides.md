@@ -1,3 +1,5 @@
+> Upstream document from [stoatchat/self-hosted](https://github.com/stoatchat/self-hosted) (AGPL-3.0), kept for reference in this e7 fork. Product names and links below refer to the Stoat project, not to this instance.
+
 <div align="center">
 <h1>
   Stoat Self-Hosted
